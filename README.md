@@ -64,7 +64,7 @@ while chat.is_alive():
 Use `DummyProcessor` to receive YouTube's raw chat actions. Reaction updates are
 provided separately in each component's `updates` list; they are not chat
 messages and may arrive in batches with no chat actions. `parse_raw_chat_action`
-parses a raw chat action or an `emojiFountainDataEntity` update:
+parses a raw chat action, poll creation/update, or an `emojiFountainDataEntity` update:
 
 ```python
 import pytchat
@@ -82,6 +82,8 @@ while chat.is_alive():
             if event and event["type"] == "textMessage":
                 print(event["author"]["name"], event["message"])
                 # Inline emojis in a message are in event["emojis"].
+            elif event and event["type"] in ("poll", "poll_update"):
+                print(event["type"], event["question"], event["choices"])
 
         for update in component.get("updates") or []:
             event = pytchat.parse_raw_chat_action(update)
@@ -90,6 +92,18 @@ while chat.is_alive():
                     for reaction in bucket["reactionsData"]:
                         print(reaction["unicodeEmojiId"], reaction["reactionCount"])
 ```
+
+Messages released after moderation arrive as `replaceChatItemAction` events.
+The default and API-compatible processors treat their replacement items as chat
+messages, and `parse_raw_chat_action` can parse them as well.
+Poll creation actions and `updateLiveChatPollAction` events are parsed as
+`poll` and `poll_update` events, with the question, choices, selected state,
+and vote percentages when YouTube provides them. Completed-poll summaries,
+panel-close actions, and banner removals are reported as `poll_result`,
+`poll_panel_closed`, and `banner_removed` events.
+Chat item removals are reported as `chat_item_removed` or
+`chat_items_removed_by_author`. Pinned-message banners are reported as
+`banner_added`, including the parsed message in `contents`.
 
 Emoji-fountain events contain aggregate reaction counts, duration, and
 intensity. YouTube controls whether and when these updates are sent, so a stream
@@ -129,6 +143,20 @@ PYTCHAT_LIVE_TESTS=1 pytest tests/test_real_streams.py
 
 In PowerShell, enable them with
 `$env:PYTCHAT_LIVE_TESTS = "1"; pytest tests/test_real_streams.py`.
+
+For a live diagnostic viewer that prints raw events, parsed events, updates,
+and normalized messages in real time, run:
+
+```bash
+python check_features.py VIDEO_ID
+```
+
+It runs until you press Ctrl+C. Choose a different API with `--mode core` or
+`--mode async`; `--mode all` polls all three APIs continuously. Use `--batches N`
+to stop automatically after N polls per API. Output is colored automatically
+in terminals; use `--color always` or `--color never` to override detection.
+The viewer also runs the default, API-compatible, simple-display, speed, and
+Super Chat processors on each batch.
 
 ## Default Processor Structure
 

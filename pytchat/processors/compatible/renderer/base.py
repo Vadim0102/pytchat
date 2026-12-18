@@ -62,14 +62,24 @@ class BaseRenderer:
         badges = renderer.get("authorBadges")
         if badges:
             for badge in badges:
-                author_type = badge["liveChatAuthorBadgeRenderer"]["accessibility"]["accessibilityData"]["label"]
-                if author_type == 'VERIFIED' or author_type == '確認済み':
+                badge_renderer = badge.get("liveChatAuthorBadgeRenderer") or {}
+                icon = badge_renderer.get("icon") or {}
+                accessibility = badge_renderer.get("accessibility") or {}
+                accessibility_data = accessibility.get("accessibilityData") or {}
+                author_type = (
+                    icon.get("iconType")
+                    or accessibility_data.get("label")
+                    or badge_renderer.get("tooltip")
+                    or ""
+                )
+                normalized_type = author_type.upper()
+                if normalized_type == 'VERIFIED' or author_type == '確認済み':
                     isVerified = True
-                if author_type == 'OWNER' or author_type == '所有者':
+                if normalized_type == 'OWNER' or author_type == '所有者':
                     isChatOwner = True
-                if 'メンバー' in author_type or 'MEMBER' in author_type:
+                if 'メンバー' in author_type or 'MEMBER' in normalized_type:
                     isChatSponsor = True
-                if author_type == 'MODERATOR' or author_type == 'モデレーター':
+                if normalized_type == 'MODERATOR' or author_type == 'モデレーター':
                     isChatModerator = True
         return isVerified, isChatOwner, isChatSponsor, isChatModerator
 

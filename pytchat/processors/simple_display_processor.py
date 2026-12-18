@@ -1,4 +1,5 @@
 from .chat_processor import ChatProcessor
+from .action import extract_chat_item
 
 
 class SimpleDisplayProcessor(ChatProcessor):
@@ -18,21 +19,19 @@ class SimpleDisplayProcessor(ChatProcessor):
             for action in chatdata:
                 if action is None:
                     continue
-                if action.get('addChatItemAction') is None:
-                    continue
-                if action['addChatItemAction'].get('item') is None:
+                item = extract_chat_item(action)
+                if item is None:
                     continue
 
-                root = action['addChatItemAction']['item'].get(
-                    'liveChatTextMessageRenderer')
+                root = item.get('liveChatTextMessageRenderer')
 
                 if root:
                     author_name = root['authorName']['simpleText']
                     message = self._parse_message(root.get('message'))
                     purchase_amount_text = ''
                 else:
-                    root = (action['addChatItemAction']['item'].get('liveChatPaidMessageRenderer')
-                            or action['addChatItemAction']['item'].get('liveChatPaidStickerRenderer'))
+                    root = (item.get('liveChatPaidMessageRenderer')
+                            or item.get('liveChatPaidStickerRenderer'))
                     if root:
                         author_name = root['authorName']['simpleText']
                         message = self._parse_message(root.get('message'))

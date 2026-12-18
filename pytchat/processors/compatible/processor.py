@@ -4,6 +4,7 @@ from .renderer.paidsticker import LiveChatPaidStickerRenderer
 from .renderer.legacypaid import LiveChatLegacyPaidMessageRenderer
 from .renderer.membership import LiveChatMembershipItemRenderer
 from .. chat_processor import ChatProcessor
+from ..action import extract_chat_item
 from ... import config
 logger = config.logger(__name__)
 
@@ -29,9 +30,7 @@ class CompatibleProcessor(ChatProcessor):
                 for action in chatdata:
                     if action is None:
                         continue
-                    if action.get('addChatItemAction') is None:
-                        continue
-                    if action['addChatItemAction'].get('item') is None:
+                    if extract_chat_item(action) is None:
                         continue
 
                     chat = self.parse(action)
@@ -48,9 +47,7 @@ class CompatibleProcessor(ChatProcessor):
 
     def parse(self, sitem):
 
-        action = sitem.get("addChatItemAction")
-        if action:
-            item = action.get("item")
+        item = extract_chat_item(sitem)
         if item is None:
             return None
         rd = {}

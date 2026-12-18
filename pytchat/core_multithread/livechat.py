@@ -168,34 +168,34 @@ class LiveChat:
             parameter for next chat data
         '''
         try:
-            with self._client as client:
-                while(continuation and self._is_alive):
-                    continuation = self._check_pause(continuation)
-                    contents = self._get_contents(continuation, client, headers)
-                    metadata, chatdata = self._parser.parse(contents)
-                    continuation = metadata.get('continuation')
-                    if continuation:
-                        self.continuation = continuation
-                    timeout = metadata['timeoutMs'] / 1000
-                    chat_component = {
-                        "video_id": self._video_id,
-                        "timeout": timeout,
-                        "chatdata": chatdata,
-                        "updates": metadata.get('updates', [])
-                    }
-                    time_mark = time.time()
-                    if self._direct_mode:
-                        processed_chat = self.processor.process(
-                            [chat_component])
-                        if isinstance(processed_chat, tuple):
-                            self._callback(*processed_chat)
-                        else:
-                            self._callback(processed_chat)
+            client = self._client
+            while(continuation and self._is_alive):
+                continuation = self._check_pause(continuation)
+                contents = self._get_contents(continuation, client, headers)
+                metadata, chatdata = self._parser.parse(contents)
+                continuation = metadata.get('continuation')
+                if continuation:
+                    self.continuation = continuation
+                timeout = metadata['timeoutMs'] / 1000
+                chat_component = {
+                    "video_id": self._video_id,
+                    "timeout": timeout,
+                    "chatdata": chatdata,
+                    "updates": metadata.get('updates', [])
+                }
+                time_mark = time.time()
+                if self._direct_mode:
+                    processed_chat = self.processor.process(
+                        [chat_component])
+                    if isinstance(processed_chat, tuple):
+                        self._callback(*processed_chat)
                     else:
-                        self._buffer.put(chat_component)
-                    diff_time = timeout - (time.time() - time_mark)
-                    self._event.wait(diff_time if diff_time > 0 else 0)
-                    self._last_offset_ms = metadata.get('last_offset_ms', 0)
+                        self._callback(processed_chat)
+                else:
+                    self._buffer.put(chat_component)
+                diff_time = timeout - (time.time() - time_mark)
+                self._event.wait(diff_time if diff_time > 0 else 0)
+                self._last_offset_ms = metadata.get('last_offset_ms', 0)
         except exceptions.ChatParseException as e:
             self._logger.debug(f"[{self._video_id}]{str(e)}")
             raise
@@ -355,6 +355,7 @@ class LiveChat:
             self.exception = e
             if not isinstance(e, exceptions.ChatParseException):
                 self._logger.error(f'Internal exception - {type(e)}{str(e)}')
+        self._client.close()
         self._logger.info(f'[{self._video_id}] finished.')
 
     def raise_for_status(self):

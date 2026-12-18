@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional
 
+from .action import extract_chat_item
+
 
 def _coerce_text(value: Any) -> str:
     if value is None:
@@ -52,9 +54,147 @@ def _find_emoji_fountain_entity(value: Any) -> Optional[Dict[str, Any]]:
     return None
 
 
+def _read_text(value: Any) -> str:
+    if not isinstance(value, dict):
+        return ""
+    if isinstance(value.get("simpleText"), str):
+        return value["simpleText"]
+    runs = value.get("runs") or []
+    return "".join(
+        run.get("text", "")
+        for run in runs
+        if isinstance(run, dict) and isinstance(run.get("text"), str)
+    )
+
+
+def _parse_poll_action(action: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    show_action = action.get("showLiveChatActionPanelAction")
+    if isinstance(show_action, dict):
+        panel = show_action.get("panelToShow") or {}
+        panel_renderer = panel.get("liveChatActionPanelRenderer") or {}
+        contents = panel_renderer.get("contents") or {}
+        poll = contents.get("pollRenderer")
+        event_type = "poll"
+    else:
+        update_action = action.get("updateLiveChatPollAction")
+        if not isinstance(update_action, dict):
+            return None
+        poll = (update_action.get("pollToUpdate") or {}).get("pollRenderer")
+        event_type = "poll_update"
+
+    if not isinstance(poll, dict):
+        return None
+
+    header = poll.get("header") or {}
+    header_renderer = header.get("pollHeaderRenderer") or {}
+    metadata = _read_text(header_renderer.get("metadataText"))
+    choices = []
+    for choice in poll.get("choices") or []:
+        if not isinstance(choice, dict):
+            continue
+        percentage = _read_text(choice.get("votePercentage"))
+        choices.append({
+            "text": _read_text(choice.get("text")),
+            "selected": choice.get("selected"),
+            "voteRatio": choice.get("voteRatio"),
+            "votePercentage": percentage,
+        })
+
+    return {
+        "type": event_type,
+        "pollId": poll.get("liveChatPollId") or action.get("id"),
+        "question": _read_text(header_renderer.get("pollQuestion")),
+        "metadataText": metadata,
+        "pollType": header_renderer.get("liveChatPollType"),
+        "choices": choices,
+        "raw": poll,
+    }
+
+
+def _parse_poll_result(action: Dict[str, Any],
+                       renderer: Dict[str, Any]) -> Dict[str, Any]:
+    message = _read_text(renderer.get("message"))
+    lines = message.splitlines()
+    result_lines = [
+        line for line in lines[1:]
+        if line.strip() and not line.strip().lower().startswith("poll complete:")
+    ]
+    completion = next(
+        (line.strip() for line in lines if line.strip().lower().startswith("poll complete:")),
+        "",
+    )
+    return {
+        "type": "poll_result",
+        "id": renderer.get("id") or action.get("clientId"),
+        "question": lines[0].strip() if lines else "",
+        "results": result_lines,
+        "completion": completion,
+        "message": message,
+        "raw": renderer,
+    }
+
+
 def parse_raw_chat_action(action: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if not isinstance(action, dict):
         return None
+
+    remove_item = action.get("removeChatItemAction")
+    if isinstance(remove_item, dict):
+        return {
+            "type": "chat_item_removed",
+            "targetItemId": remove_item.get("targetItemId"),
+            "raw": remove_item,
+        }
+
+    remove_by_author = action.get("removeChatItemByAuthorAction")
+    if isinstance(remove_by_author, dict):
+        return {
+            "type": "chat_items_removed_by_author",
+            "externalChannelId": remove_by_author.get("externalChannelId"),
+            "raw": remove_by_author,
+        }
+
+    add_banner = action.get("addBannerToLiveChatCommand")
+    if isinstance(add_banner, dict):
+        banner = (
+            (add_banner.get("bannerRenderer") or {})
+            .get("liveChatBannerRenderer") or {}
+        )
+        header = (
+            (banner.get("header") or {})
+            .get("liveChatBannerHeaderRenderer") or {}
+        )
+        contents = add_banner.get("contents")
+        parsed_contents = None
+        if isinstance(contents, dict):
+            parsed_contents = parse_raw_chat_action({
+                "addChatItemAction": {"item": contents},
+            })
+        return {
+            "type": "banner_added",
+            "actionId": add_banner.get("actionId"),
+            "bannerType": banner.get("bannerType"),
+            "targetId": add_banner.get("targetId"),
+            "header": _read_text(header.get("text")),
+            "contents": parsed_contents,
+            "raw": add_banner,
+        }
+
+    close_panel = action.get("closeLiveChatActionPanelAction")
+    if isinstance(close_panel, dict):
+        return {
+            "type": "poll_panel_closed",
+            "targetPanelId": close_panel.get("targetPanelId"),
+            "raw": close_panel,
+        }
+
+    remove_banner = action.get("removeBannerForLiveChatCommand")
+    if isinstance(remove_banner, dict):
+        return {
+            "type": "banner_removed",
+            "targetActionId": remove_banner.get("targetActionId"),
+            "raw": remove_banner,
+        }
 
     entity = _find_emoji_fountain_entity(action)
     if entity is None and "reactionBuckets" in action and "updateTimeUsec" in action:
@@ -86,9 +226,12 @@ def parse_raw_chat_action(action: Dict[str, Any]) -> Optional[Dict[str, Any]]:
             "raw": entity,
         }
 
-    add_chat = action.get("addChatItemAction") or {}
-    item = add_chat.get("item")
-    if not isinstance(item, dict):
+    poll = _parse_poll_action(action)
+    if poll is not None:
+        return poll
+
+    item = extract_chat_item(action)
+    if item is None:
         return None
 
     renderer = None
@@ -109,6 +252,10 @@ def parse_raw_chat_action(action: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
     if renderer is None:
         return None
+
+    if ("liveChatViewerEngagementMessageRenderer" in item
+            and renderer.get("icon", {}).get("iconType") == "POLL"):
+        return _parse_poll_result(action, renderer)
 
     author_name = ""
     author_name_block = renderer.get("authorName") or {}

@@ -117,6 +117,8 @@ class LiveChatAsync:
         self._logger = logger
         self.exception = None
         self.continuation = replay_continuation
+        self._stop_event = asyncio.Event()
+        self._loop = asyncio.get_event_loop()
         LiveChatAsync._logger = logger
 
         if exception_handler:
@@ -141,10 +143,10 @@ class LiveChatAsync:
                 pass
             else:
                 # Create a loop task to call callback if the `callback` param is specified.
-                loop = asyncio.get_event_loop()
+                loop = self._loop
                 loop.create_task(self._callback_loop(self._callback))
         # Start a loop task for _listen()
-        loop = asyncio.get_event_loop()
+        loop = self._loop
         self.listen_task = loop.create_task(self._startlisten())
         # Register add_done_callback
         if self._done_callback is None:
@@ -200,7 +202,14 @@ class LiveChatAsync:
                 else:
                     await self._buffer.put(chat_component)
                 diff_time = timeout - (time.time() - time_mark)
-                await asyncio.sleep(diff_time)
+                if diff_time > 0:
+                    try:
+                        await asyncio.wait_for(
+                            self._stop_event.wait(),
+                            timeout=diff_time,
+                        )
+                    except asyncio.TimeoutError:
+                        pass
                 self._last_offset_ms = metadata.get('last_offset_ms', 0)
         except exceptions.ChatParseException as e:
             self._logger.debug(f"[{self._video_id}]{str(e)}")
@@ -350,6 +359,8 @@ class LiveChatAsync:
             self._pauser.put_nowait(None)
         self._is_alive = False
         self._buffer.put_nowait({})
+        if not self._loop.is_closed():
+            self._loop.call_soon_threadsafe(self._stop_event.set)
         self.processor.finalize()
 
     def _keyboard_interrupt(self):

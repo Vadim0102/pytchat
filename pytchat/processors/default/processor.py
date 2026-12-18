@@ -14,6 +14,7 @@ from .renderer.sponsorshipsgiftredemption import LiveChatSponsorshipsGiftRedempt
 from .renderer.viewerengagementmessage import LiveChatViewerEngagementMessageRenderer
 from .renderer.modechangemessage import LiveChatModeChangeMessageRenderer
 from .. chat_processor import ChatProcessor
+from ..action import extract_chat_item
 from ... import config
 
 logger = config.logger(__name__)
@@ -165,25 +166,26 @@ class DefaultProcessor(ChatProcessor):
                 for action in chatdata:
                     if action is None:
                         continue
-                    if action.get('addChatItemAction') is None:
-                        continue
-                    item = action['addChatItemAction'].get('item')
+                    item = extract_chat_item(action)
                     if item is None:
                         continue
                     chat = self._parse(item)
                     if chat:
+                        is_replacement = isinstance(
+                            action.get('replaceChatItemAction'), dict
+                        )
                         # Проверяем уникальность сообщения по его ID
-                        if chat.id in self.seen_ids:
+                        if chat.id in self.seen_ids and not is_replacement:
                             continue
 
-                        # Сохраняем ID в кэш
-                        self.seen_ids.add(chat.id)
-                        self.id_fifo.append(chat.id)
+                        if chat.id not in self.seen_ids:
+                            self.seen_ids.add(chat.id)
+                            self.id_fifo.append(chat.id)
 
-                        # Ограничиваем размер кэша
-                        if len(self.seen_ids) > self.max_cache_size:
-                            oldest = self.id_fifo.popleft()
-                            self.seen_ids.discard(oldest)
+                            # Ограничиваем размер кэша
+                            if len(self.seen_ids) > self.max_cache_size:
+                                oldest = self.id_fifo.popleft()
+                                self.seen_ids.discard(oldest)
 
                         chatlist.append(chat)
 

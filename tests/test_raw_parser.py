@@ -78,6 +78,210 @@ def test_parse_emoji_fountain_update():
     assert parsed['updateTimeUsec'] == '1794654639868520'
 
 
+def test_parse_live_chat_poll():
+    action = {
+        "id": "poll-id",
+        "showLiveChatActionPanelAction": {
+            "panelToShow": {
+                "liveChatActionPanelRenderer": {
+                    "contents": {
+                        "pollRenderer": {
+                            "liveChatPollId": "poll-id",
+                            "header": {
+                                "pollHeaderRenderer": {
+                                    "pollQuestion": {"runs": [{"text": "Question?"}]},
+                                    "metadataText": {"runs": [{"text": "@creator • 0 votes"}]},
+                                    "liveChatPollType": "LIVE_CHAT_POLL_TYPE_CREATOR",
+                                }
+                            },
+                            "choices": [
+                                {
+                                    "text": {"runs": [{"text": "Yes"}]},
+                                    "selected": False,
+                                },
+                                {
+                                    "text": {"runs": [{"text": "No"}]},
+                                    "selected": True,
+                                    "voteRatio": 0.25,
+                                    "votePercentage": {"simpleText": "25%"},
+                                },
+                            ],
+                        }
+                    }
+                }
+            }
+        },
+    }
+
+    parsed = parse_raw_chat_action(action)
+
+    assert parsed["type"] == "poll"
+    assert parsed["pollId"] == "poll-id"
+    assert parsed["question"] == "Question?"
+    assert parsed["metadataText"] == "@creator • 0 votes"
+    assert parsed["choices"] == [
+        {"text": "Yes", "selected": False, "voteRatio": None, "votePercentage": ""},
+        {"text": "No", "selected": True, "voteRatio": 0.25, "votePercentage": "25%"},
+    ]
+
+
+def test_parse_live_chat_poll_update():
+    action = {
+        "updateLiveChatPollAction": {
+            "pollToUpdate": {
+                "pollRenderer": {
+                    "liveChatPollId": "poll-id",
+                    "header": {
+                        "pollHeaderRenderer": {
+                            "pollQuestion": {"simpleText": "Question?"},
+                        }
+                    },
+                    "choices": [
+                        {
+                            "text": {"simpleText": "Yes"},
+                            "voteRatio": 1,
+                            "votePercentage": {"simpleText": "100%"},
+                        },
+                    ],
+                }
+            }
+        }
+    }
+
+    parsed = parse_raw_chat_action(action)
+
+    assert parsed["type"] == "poll_update"
+    assert parsed["pollId"] == "poll-id"
+    assert parsed["choices"][0]["votePercentage"] == "100%"
+
+
+def test_parse_completed_poll_viewer_engagement():
+    action = {
+        "addChatItemAction": {
+            "item": {
+                "liveChatViewerEngagementMessageRenderer": {
+                    "id": "result-id",
+                    "icon": {"iconType": "POLL"},
+                    "message": {"runs": [
+                        {"text": "Question?", "bold": True},
+                        {"text": "\n"},
+                        {"text": "Yes (100%)"},
+                        {"text": "\n"},
+                        {"text": "No (0%)"},
+                        {"text": "\n\n"},
+                        {"text": "Poll complete: 1 vote"},
+                    ]},
+                }
+            }
+        }
+    }
+
+    parsed = parse_raw_chat_action(action)
+
+    assert parsed["type"] == "poll_result"
+    assert parsed["id"] == "result-id"
+    assert parsed["question"] == "Question?"
+    assert parsed["results"] == ["Yes (100%)", "No (0%)"]
+    assert parsed["completion"] == "Poll complete: 1 vote"
+
+
+def test_parse_poll_panel_close_and_banner_removal():
+    assert parse_raw_chat_action({
+        "closeLiveChatActionPanelAction": {"targetPanelId": "poll-id"},
+    })["type"] == "poll_panel_closed"
+    assert parse_raw_chat_action({
+        "removeBannerForLiveChatCommand": {"targetActionId": "poll-id"},
+    })["type"] == "banner_removed"
+
+
+def test_parse_chat_item_removal_actions():
+    removed = parse_raw_chat_action({
+        "removeChatItemAction": {"targetItemId": "message-id"},
+    })
+    assert removed["type"] == "chat_item_removed"
+    assert removed["targetItemId"] == "message-id"
+
+    removed_by_author = parse_raw_chat_action({
+        "removeChatItemByAuthorAction": {
+            "externalChannelId": "UC123",
+        },
+    })
+    assert removed_by_author["type"] == "chat_items_removed_by_author"
+    assert removed_by_author["externalChannelId"] == "UC123"
+
+
+def test_parse_pinned_message_banner():
+    parsed = parse_raw_chat_action({
+        "addBannerToLiveChatCommand": {
+            "bannerRenderer": {
+                "liveChatBannerRenderer": {
+                    "header": {
+                        "liveChatBannerHeaderRenderer": {
+                            "text": {"runs": [
+                                {"text": "Pinned by "},
+                                {"text": "@creator"},
+                            ]},
+                        },
+                    },
+                    "bannerType": "LIVE_CHAT_BANNER_TYPE_PINNED_MESSAGE",
+                },
+            },
+            "contents": {
+                "liveChatTextMessageRenderer": {
+                    "id": "message-id",
+                    "message": {"runs": [{"text": "Pinned text"}]},
+                    "authorName": {"simpleText": "@author"},
+                    "authorExternalChannelId": "UC123",
+                },
+            },
+            "actionId": "banner-id",
+            "targetId": "live-chat-banner",
+        },
+    })
+
+    assert parsed["type"] == "banner_added"
+    assert parsed["actionId"] == "banner-id"
+    assert parsed["bannerType"] == "LIVE_CHAT_BANNER_TYPE_PINNED_MESSAGE"
+    assert parsed["header"] == "Pinned by @creator"
+    assert parsed["contents"]["type"] == "textMessage"
+    assert parsed["contents"]["message"] == "Pinned text"
+
+
+def test_compatible_processor_recognizes_moderator_icon_type():
+    from pytchat.processors.compatible.processor import CompatibleProcessor
+
+    action = {
+        "addChatItemAction": {
+            "item": {
+                "liveChatTextMessageRenderer": {
+                    "id": "message-id",
+                    "timestampUsec": "1797459658099093",
+                    "message": {"runs": [{"text": "hello"}]},
+                    "authorName": {"simpleText": "@author"},
+                    "authorExternalChannelId": "UC123",
+                    "authorPhoto": {"thumbnails": [
+                        {"url": "https://example.test/32.png"},
+                        {"url": "https://example.test/64.png"},
+                    ]},
+                    "authorBadges": [{
+                        "liveChatAuthorBadgeRenderer": {
+                            "icon": {"iconType": "MODERATOR"},
+                            "tooltip": "Moderator",
+                            "accessibility": {
+                                "accessibilityData": {"label": "Moderator"},
+                            },
+                        },
+                    }],
+                },
+            },
+        },
+    }
+
+    parsed = CompatibleProcessor().parse(action)
+
+    assert parsed["authorDetails"]["isChatModerator"] is True
+
+
 def test_parser_preserves_emoji_fountain_updates_from_response():
     response = {
         'continuationContents': {
